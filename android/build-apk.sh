@@ -12,7 +12,7 @@ mkdir -p build "$tmp/gen" "$tmp/classes"
 # Gradle takes the package name from build.gradle; aapt needs it in the manifest.
 sed 's/<manifest /<manifest package="app.thoughtmap" /' "$main/AndroidManifest.xml" > "$tmp/AndroidManifest.xml"
 aapt package -f -m -J "$tmp/gen" -M "$tmp/AndroidManifest.xml" -S "$main/res" -A ../web -I "$jar" \
-  --min-sdk-version 24 --target-sdk-version 34 --version-code 1 --version-name 1.0 -F "$tmp/app.apk"
+  --min-sdk-version 24 --target-sdk-version 36 --version-code 2 --version-name 1.1 -F "$tmp/app.apk"
 javac -nowarn -source 8 -target 8 -bootclasspath "$jar" -d "$tmp/classes" \
   "$tmp/gen/app/thoughtmap/R.java" "$main"/java/app/thoughtmap/*.java
 dalvik-exchange --dex --min-sdk-version=24 --output="$tmp/classes.dex" "$tmp/classes"

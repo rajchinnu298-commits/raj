@@ -29,9 +29,12 @@
     <p id="empty" hidden>Your map is empty. Write your first thought above and it will appear here.</p>
     <div class="tools">
       <input id="search" type="search" placeholder="Search" aria-label="Search thoughts">
-      <button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button><button id="fit">Fit</button>
+      <button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="undo" aria-label="Undo">↶</button><button id="redo" aria-label="Redo">↷</button>
     </div>
+    <div class="foot">
+    <div id="bar" role="toolbar" aria-label="Edit the map"></div>
     <label class="time"><span id="timelabel"></span><input type="range" id="time" min="1" value="1" max="1"></label>
+    </div>
   </section>
   <aside>
     <nav role="tablist" aria-label="Details">
@@ -42,6 +45,14 @@
     <div id="panel" role="tabpanel" tabindex="-1"></div>
   </aside>
 </main>
+<dialog id="ask" aria-labelledby="ask-title"><form method="dialog">
+  <h2 id="ask-title"></h2><p id="ask-note" class="soft"></p>
+  <label id="ask-l1"><span></span><textarea id="ask-text" rows="3" maxlength="500"></textarea></label>
+  <label id="ask-l2"><span></span><input id="ask-name" autocomplete="off"></label>
+  <label id="ask-l3">Branch<select id="ask-branch"></select></label>
+  <p id="ask-warn" role="alert"></p>
+  <div class="actions"><button type="submit" class="go" id="ask-ok"></button><button type="button" id="ask-other"></button><button type="button" id="ask-no">Cancel</button></div>
+</form></dialog>
 <datalist id="themes"></datalist>
 <input type="file" id="file" accept=".json,application/json" hidden>
 <div id="toast" role="status" hidden><span></span><button>Undo</button></div>

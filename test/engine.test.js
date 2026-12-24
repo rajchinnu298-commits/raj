@@ -82,3 +82,20 @@ test('words like "decided" are not treated as the subject', () => {
   assert.equal(m.links.length, 0);
   assert.equal(E.predict(m, a.id).topic, 'sister');
 });
+
+test('sub-thoughts belong to the branch of the thought they sit under', () => {
+  const a = T('zzz', undefined, { theme: 'Garden' }), b = T('my boss called', undefined, { parent: a.id }), c = T('buy milk', undefined, { parent: b.id });
+  const lost = T('my boss again', undefined, { parent: 'gone' }), x = T('one'), y = T('two', undefined, { parent: x.id }); x.parent = y.id;
+  const m = E.analyse([c, b, a, lost, x, y]);
+  assert.equal(m.byId.get(c.id).theme, 'Garden');
+  assert.equal(m.byId.get(lost.id).theme, 'Work');
+  assert.equal(m.byId.get(lost.id).parent, undefined);
+  assert.equal(m.list.length, 6);
+  assert.equal(E.parseBackup(JSON.stringify({ thoughts: [a, b] }))[1].parent, a.id);
+});
+
+test('reads branches from a backup and drops anything malformed', () => {
+  const x = E.parseExtras({ branches: ['Garden', 'Garden', 5, ' '], alias: { Work: 'Job', Home: 3 }, col: { Job: '#112233', Bad: 'red;x' }, me: '' });
+  assert.deepEqual(x, { branches: ['Garden'], alias: { Work: 'Job' }, col: { Job: '#112233' }, me: 'Me' });
+  assert.deepEqual(E.parseExtras(undefined).branches, []);
+});

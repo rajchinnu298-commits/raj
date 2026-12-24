@@ -136,9 +136,17 @@
 
   /** Everything derived from the raw thoughts, sorted by date of entry. */
   function analyse(raw) {
+    // A sub-thought always belongs to the branch of the thought it sits under. Missing parents and circles are ignored.
+    const all = new Map(raw.map((t) => [t.id, t]));
+    const parentOf = (t) => {
+      const seen = new Set([t.id]);
+      for (let p = all.get(t.parent); p; p = all.get(p.parent)) { if (seen.has(p.id)) return undefined; seen.add(p.id); }
+      return all.has(t.parent) ? t.parent : undefined;
+    };
+    const themeOf = (t) => { let p; while ((p = parentOf(t))) t = all.get(p); return t.theme || guessTheme(t.text); };
     const list = raw.map((t) => ({
-      ...t, kind: t.kind || guessKind(t.text), theme: t.theme || guessTheme(t.text),
-      autoKind: !t.kind, autoTheme: !t.theme,
+      ...t, kind: t.kind || guessKind(t.text), theme: themeOf(t), parent: parentOf(t),
+      autoKind: !t.kind, autoTheme: !t.theme && !parentOf(t),
     })).sort((a, b) => ms(a.at) - ms(b.at));
     const links = findLinks(list), byId = new Map(list.map((t) => [t.id, t])), near = new Map(list.map((t) => [t.id, []]));
     for (const l of links) { near.get(l.a).push({ id: l.b, link: l }); near.get(l.b).push({ id: l.a, link: l }); }
@@ -287,10 +295,22 @@
       id: t.id, text: t.text, at: t.at, mood: [1, 2, 3, 4, 5].includes(t.mood) ? t.mood : null,
       ...(Object.hasOwn(KINDS, t.kind) ? { kind: t.kind } : {}),
       ...(typeof t.theme === 'string' && t.theme.trim() ? { theme: t.theme.trim().slice(0, 24) } : {}),
+      ...(typeof t.parent === 'string' ? { parent: t.parent } : {}),
       ...(t.sample === true ? { sample: true } : {}),
       links: strs(t.links), unlinks: strs(t.unlinks),
     }));
   }
 
-  return { KINDS, THEMES: [...Object.keys(THEMES), 'Other'], guessKind, guessTheme, needsCare, analyse, thread, predict, clarity, patterns, parseBackup };
+  /** The parts of a backup that are not thoughts: own branches, branch colours, renamed branches and the centre text. */
+  function parseExtras(d) {
+    const name = (x) => (typeof x === 'string' ? x.trim().slice(0, 24) : ''), pairs = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? Object.entries(o) : []);
+    return {
+      branches: [...new Set((Array.isArray(d?.branches) ? d.branches : []).map(name).filter(Boolean))].slice(0, 200),
+      alias: Object.fromEntries(pairs(d?.alias).filter(([k, v]) => name(k) && name(v)).map(([k, v]) => [k, name(v)])),
+      col: Object.fromEntries(pairs(d?.col).filter(([k, v]) => name(k) && /^#[0-9a-f]{6}$/i.test(v))),
+      me: name(d?.me) || 'Me',
+    };
+  }
+
+  return { parseExtras, KINDS, THEMES: [...Object.keys(THEMES), 'Other'], guessKind, guessTheme, needsCare, analyse, thread, predict, clarity, patterns, parseBackup };
 });

@@ -8,6 +8,8 @@ A mind map that links your thoughts, finds patterns in them and suggests what is
 It runs offline, on the web and on Android, and keeps every thought on your own device.
 
 - **Links**: thoughts that share key words are connected automatically. Add or remove links by hand.
+- **Edit on the map**: tap a box, then use the bar under it to change its text, add a thought, sub-thought or branch, or delete it.
+  Tap a box twice to edit its text straight away. Undo and Redo cover every change.
 - **Date of entry**: filled in for you and editable, so past thoughts can be added. Drag the slider under the map to replay how it grew.
 - **Patterns**: themes going in circles, recurring words, mood by theme, and when you think most.
 - **Likely next thoughts**: starts from a general pattern and adapts to your own history as it grows. Each percentage comes with what it is based on.

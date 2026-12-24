@@ -6,7 +6,7 @@
   const { KINDS } = Engine;
   const MOODS = ['', 'Very low', 'Low', 'Okay', 'Good', 'Great'];
   const COLOURS = { Work: '#2340d9', Health: '#12785a', Money: '#8f5a00', People: '#c2275f', Learning: '#7a3fc4', Self: '#b83e18', Home: '#4e6472', Creative: '#00717f', Other: '#62647a' };
-  const colour = (th) => Object.hasOwn(COLOURS, th) ? COLOURS[th] : Object.values(COLOURS)[[...th].reduce((n, c) => n + c.codePointAt(0), 0) % 8];
+  const colour = (th) => Object.hasOwn(store.col, th) ? store.col[th] : Object.hasOwn(COLOURS, th) ? COLOURS[th] : Object.values(COLOURS)[[...th].reduce((n, c) => n + c.codePointAt(0), 0) % 8];
   const pad = (n) => String(n).padStart(2, '0');
   const local = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const thisYear = (d) => d.getFullYear() === new Date().getFullYear();
@@ -30,14 +30,15 @@
       return { id: 'sample' + i, text, at: local(d), mood, links: [], unlinks: [], sample: true };
     });
   }
-  let store = { thoughts: [], pos: {} }, canSave = true;
+  let store = { thoughts: [], pos: {}, ...Engine.parseExtras() }, canSave = true;
   function load() {
     let raw = null;
     try { raw = localStorage.getItem(KEY); } catch { canSave = false; }
     if (raw === null) { store.thoughts = samples(); return; }
     try {
       store.thoughts = Engine.parseBackup(raw);
-      const p = JSON.parse(raw).pos || {};
+      const d = JSON.parse(raw), p = d.pos || {};
+      store = { ...store, pos: {}, ...Engine.parseExtras(d) };
       for (const k of Object.keys(p)) if (isFinite(p[k]?.x) && isFinite(p[k]?.y)) store.pos[k] = { x: p[k].x, y: p[k].y };
     } catch {
       // Keep the unreadable copy rather than overwriting it.
@@ -46,9 +47,22 @@
     }
   }
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(store)); canSave = true; }
+    const text = JSON.stringify(store);
+    if (saved !== null && text !== saved) { past.push(saved); if (past.length > 60) past.shift(); future = []; }
+    saved = text; steps();
+    try { localStorage.setItem(KEY, text); canSave = true; }
     catch { canSave = false; toast('Could not save on this device. Export a backup from the Journal tab.'); }
   }
+  /* Every saved change can be taken back, and brought back again. */
+  let past = [], future = [], saved = null;
+  const steps = () => { $('undo').disabled = !past.length; $('redo').disabled = !future.length; };
+  function step(from, to) {
+    if (!from.length) return;
+    to.push(saved); saved = from.pop(); store = JSON.parse(saved);
+    for (const k in pos) if (pos[k].fixed && !store.pos[k]) delete pos[k];
+    $('toast').hidden = true; save(); refresh();
+  }
+  $('undo').onclick = () => step(past, future); $('redo').onclick = () => step(future, past);
   let undo = null, timer;
   function toast(text, onUndo) {
     $('toast').firstElementChild.textContent = text; $('toast').hidden = false;
@@ -63,35 +77,44 @@
     toast(text, () => { store = JSON.parse(before); sel = wasSel; commit(); fit(); });
   }
 
-  let model, sel = null, tab = 'next', marked = null, upTo = Infinity, linkTo = null;
+  let model, tree = new Map(), pick = null, sel = null, tab = 'next', marked = null, upTo = Infinity, linkTo = null;
   const raw = (id) => store.thoughts.find((t) => t.id === id);
   function commit() { save(); refresh(); }
   function refresh() {
     model = Engine.analyse(store.thoughts);
     if (!model.byId.has(sel)) sel = model.list.at(-1)?.id ?? null;
+    // Branches on the map: every theme in use, plus branches made by hand that are still empty.
+    tree = new Map(model.themes); for (const b of store.branches) if (!tree.has(b)) tree.set(b, []);
+    if (!exists(pick)) pick = sel;
     if (linkTo && !model.byId.has(linkTo)) setLink(null);
     $('banner').hidden = !store.thoughts.some((t) => t.sample);
-    const own = [...model.themes.keys()].filter((t) => !Engine.THEMES.includes(t));
+    const own = [...tree.keys()].filter((t) => !Engine.THEMES.includes(t));
     $('themes').innerHTML = [...Engine.THEMES, ...own].map((t) => `<option value="${esc(t)}">`).join('');
-    $('empty').hidden = model.list.length > 0;
+    $('empty').hidden = tree.size > 0;
     $('time').max = Math.max(1, model.list.length); $('time').value = Math.min(upTo, model.list.length);
     layout(); draw(); panel();
   }
 
   /* ---------- map layout ---------- */
   let pos = {};
-  const size = (k) => k === 'me' ? [100, 100] : k.startsWith('hub:') ? [130, 62] : [186, 92];
+  const size = (k) => k === 'me' ? [100, 100] : k.startsWith('hub:') ? [Math.max(130, 56 + k.length * 9), 62] : [186, 92];
   function layout() {
-    const old = pos, names = [...model.themes.keys()]; pos = { me: { x: 0, y: 0, fixed: true } };
+    const old = pos, names = [...tree.keys()]; pos = { me: { x: 0, y: 0, fixed: true } };
     const put = (k, x, y) => { const s = store.pos[k]; pos[k] = s ? { ...s, fixed: true } : old[k] ? { x: old[k].x, y: old[k].y } : { x, y }; };
     names.forEach((n, i) => {
       const a = i / names.length * 2 * Math.PI - 1;
       put('hub:' + n, Math.cos(a) * 270, Math.sin(a) * 190);
-      const seq = model.themes.get(n);
-      seq.forEach((t, j) => { const b = a + (j - (seq.length - 1) / 2) * .6; put(t.id, Math.cos(a) * 270 + Math.cos(b) * 210, Math.sin(a) * 190 + Math.sin(b) * 150); });
+      const seq = tree.get(n), tops = seq.filter((t) => !t.parent);
+      tops.forEach((t, j) => { const b = a + (j - (tops.length - 1) / 2) * .6; put(t.id, Math.cos(a) * 270 + Math.cos(b) * 210, Math.sin(a) * 190 + Math.sin(b) * 150); });
+      // Sub-thoughts start further out than the thought they belong to
+      const grow = (p, from) => seq.filter((t) => t.parent === p).forEach((t, j, kids) => {
+        const o = pos[p], b = Math.atan2(o.y - from.y, o.x - from.x) + (j - (kids.length - 1) / 2) * .6;
+        put(t.id, o.x + Math.cos(b) * 210, o.y + Math.sin(b) * 130); grow(t.id, o);
+      });
+      for (const t of tops) grow(t.id, pos['hub:' + n]);
     });
     const keys = Object.keys(pos), springs = [];
-    for (const [n, seq] of model.themes) { springs.push(['me', 'hub:' + n, 200, .03]); for (const t of seq) springs.push(['hub:' + n, t.id, 150, .05]); }
+    for (const [n, seq] of tree) { springs.push(['me', 'hub:' + n, 200, .03]); for (const t of seq) springs.push([t.parent || 'hub:' + n, t.id, 150, .05]); }
     for (const l of model.links) springs.push([l.a, l.b, 220, .008]);
     const shift = (p, x, y) => { if (!p.fixed) { p.x += x; p.y += y; } };
     const rounds = keys.length > 150 ? 80 : 300;
@@ -125,23 +148,26 @@
   function draw() {
     const shown = new Set(shownList().map((t) => t.id)), q = $('search').value.trim().toLowerCase();
     const lit = (t) => (!marked || marked.has(t.id)) && (!q || `${t.text} ${t.theme} ${KINDS[t.kind]}`.toLowerCase().includes(q));
-    const hubs = [...model.themes].filter(([, s]) => s.some((t) => shown.has(t.id)));
-    const pred = shown.has(sel) ? Engine.predict(model, sel) : null, sameAsNow = upTo >= model.list.length;
+    const sameAsNow = upTo >= model.list.length, hubs = [...tree].filter(([, s]) => s.length ? s.some((t) => shown.has(t.id)) : sameAsNow);
+    const focused = document.activeElement?.closest?.('.node')?.dataset.k;
+    const pred = shown.has(sel) ? Engine.predict(model, sel) : null;
     ghost = pred && sameAsNow ? { ...pred.next[0], ...ghostSpot(sel) } : null;
     const at = (k) => `left:${pos[k].x}px;top:${pos[k].y}px`;
-    $('nodes').innerHTML = model.list.length ? `<div class="node me" data-k="me" style="${at('me')};display:grid;place-content:center">Me</div>` +
-      hubs.map(([n, s]) => `<button class="node hub ${s.some((t) => shown.has(t.id) && lit(t)) ? '' : 'dim'}" data-k="${esc('hub:' + n)}" style="--c:${colour(n)};${at('hub:' + n)}">${esc(n)}</button>`).join('') +
-      shownList().map((t) => `<button class="node t ${t.id === sel ? 'sel' : ''} ${lit(t) ? '' : 'dim'}" data-k="${esc(t.id)}" style="--c:${colour(t.theme)};${at(t.id)}"><b>${esc(t.text)}</b><small>${day(t.at)}, ${KINDS[t.kind].toLowerCase()}</small></button>`).join('') +
+    const on = (k) => k === pick ? ' pick' : '';
+    $('nodes').innerHTML = tree.size ? `<button class="node me${store.me.length > 9 ? ' long' : ''}${on('me')}" data-k="me" style="${at('me')}">${esc(store.me)}</button>` +
+      hubs.map(([n, s]) => `<button class="node hub ${s.length ? '' : 'empty'} ${(s.length ? s.some((t) => shown.has(t.id) && lit(t)) : !marked && !q) || pick === 'hub:' + n ? '' : 'dim'}${on('hub:' + n)}" data-k="${esc('hub:' + n)}" style="--c:${colour(n)};${at('hub:' + n)}">${esc(n)}</button>`).join('') +
+      shownList().map((t) => `<button class="node t${on(t.id)} ${t.id === sel ? 'sel' : ''} ${lit(t) ? '' : 'dim'}" data-k="${esc(t.id)}" style="--c:${colour(t.theme)};${at(t.id)}"><b>${esc(t.text)}</b><small>${day(t.at)}, ${KINDS[t.kind].toLowerCase()}</small></button>`).join('') +
       (ghost ? `<button class="node t ghost" data-k="ghost" style="left:${ghost.x}px;top:${ghost.y}px"><b>${esc(ghost.text)}</b><small>Likely next, ${Math.round(ghost.p * 100)}%</small></button>` : '') : '';
-    edges(shown, lit);
+    if (focused) $('nodes').querySelector(`[data-k="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    edges(shown, lit); bar();
   }
   function edges(shown, lit) {
     const curve = (a, b, bend) => { const mx = (a.x + b.x) / 2 - (b.y - a.y) * bend, my = (a.y + b.y) / 2 + (b.x - a.x) * bend; return `M${a.x} ${a.y}Q${mx} ${my} ${b.x} ${b.y}`; };
     let s = '';
-    for (const [n, seq] of model.themes) {
-      const vis = seq.filter((t) => shown.has(t.id)); if (!vis.length) continue;
-      s += `<path class="${vis.some(lit) ? '' : 'dim'}" d="${curve(pos.me, pos['hub:' + n], .08)}" style="stroke:${colour(n)};stroke-width:4"/>`;
-      for (const t of vis) s += `<path class="${lit(t) ? '' : 'dim'}" d="${curve(pos['hub:' + n], pos[t.id], .06)}" style="stroke:${colour(n)}"/>`;
+    for (const [n, seq] of tree) {
+      const vis = seq.filter((t) => shown.has(t.id)); if (seq.length ? !vis.length : upTo < model.list.length) continue;
+      s += `<path class="${vis.some(lit) || !seq.length ? '' : 'dim'}" d="${curve(pos.me, pos['hub:' + n], .08)}" style="stroke:${colour(n)};stroke-width:4"/>`;
+      for (const t of vis) s += `<path class="${lit(t) ? '' : 'dim'}" d="${curve(pos[shown.has(t.parent) ? t.parent : 'hub:' + n], pos[t.id], .06)}" style="stroke:${colour(n)}"/>`;
     }
     for (const l of model.links) if (shown.has(l.a) && shown.has(l.b)) {
       s += `<path class="link ${l.a === sel || l.b === sel ? 'on' : ''} ${lit(model.byId.get(l.a)) && lit(model.byId.get(l.b)) ? '' : 'dim'}" d="${curve(pos[l.a], pos[l.b], .15)}"/>`;
@@ -165,9 +191,15 @@
     let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
     for (const [key, p] of ps) { const [w, h] = size(key); a = Math.min(a, p.x - w / 2); c = Math.max(c, p.x + w / 2); b = Math.min(b, p.y - h / 2); d = Math.max(d, p.y + h / 2); }
     // On a small screen stay readable and centre on the selected thought instead of shrinking everything.
-    const whole = Math.min(1.2, (r.width - 24) / (c - a), (r.height - 130) / (d - b)), k = r.width < 600 ? Math.max(.62, whole) : whole;
+    const whole = Math.min(1.2, (r.width - 24) / (c - a), (r.height - 184) / (d - b)), k = r.width < 600 ? Math.max(.62, whole) : whole;
     const mid = k > whole && pos[sel] ? pos[sel] : { x: (a + c) / 2, y: (b + d) / 2 };
-    view = { k, x: r.width / 2 - mid.x * k, y: r.height / 2 + 4 - mid.y * k }; place();
+    view = { k, x: r.width / 2 - mid.x * k, y: r.height / 2 - 24 - mid.y * k }; place();
+  }
+  /** Brings a box into view without changing the zoom. */
+  function reveal(key) {
+    const p = pos[key], r = $('map').getBoundingClientRect(); if (!p || !r.width) return;
+    const [w, h] = size(key).map((n) => n / 2 * view.k), x = p.x * view.k + view.x, y = p.y * view.k + view.y;
+    view.x += Math.max(0, 14 + w - x) || Math.min(0, r.width - 14 - w - x); view.y += Math.max(0, 66 + h - y) || Math.min(0, r.height - 118 - h - y); place();
   }
   const touches = new Map(); let drag = null;
   $('map').addEventListener('pointerdown', (e) => {
@@ -202,12 +234,19 @@
     setTimeout(() => { swallow = false; });
   };
   addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  let lastTap = {};
+  const choose = (key) => { if (model.byId.has(key)) select(key); else { pick = key; marked = null; draw(); } };
   $('map').addEventListener('click', (e) => {
-    const key = e.target.closest('.node')?.dataset.k;
+    let key = e.target.closest('.node')?.dataset.k;
     if (swallow || !key) return;
+    // Two quick taps on the same box open its text, even if the suggestion has just appeared under the finger
+    const quick = e.timeStamp - lastTap.at < 400;
+    if (quick && key === 'ghost') key = lastTap.key;
+    if (quick && lastTap.key === key) { lastTap = {}; choose(key); return ACT.edit(); }
+    lastTap = key === 'ghost' ? {} : { key, at: e.timeStamp };
     if (key === 'ghost') start(ghost.kind, ghost.text, sel);
-    else if (key.startsWith('hub:')) { const ids = model.themes.get(key.slice(4)).map((t) => t.id); mark(marked && marked.size === ids.length && ids.every((i) => marked.has(i)) ? null : ids); }
-    else if (key !== 'me') select(key);
+    else if (key.startsWith('hub:')) { const ids = tree.get(key.slice(4)).map((t) => t.id), again = pick === key && marked; pick = key; mark(again || !ids.length ? null : ids); }
+    else choose(key);
   });
   $('map').addEventListener('wheel', (e) => { e.preventDefault(); const r = $('map').getBoundingClientRect(); zoom(Math.exp(-e.deltaY * .0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
   $('zin').onclick = () => zoom(1.25); $('zout').onclick = () => zoom(.8);
@@ -218,10 +257,150 @@
 
   function mark(ids) { marked = ids ? new Set(ids) : null; draw(); }
   function select(id) {
-    sel = id; tab = 'next'; marked = null;
+    sel = pick = id; tab = 'next'; marked = null;
     if (model.list.findIndex((t) => t.id === id) >= upTo) { upTo = Infinity; $('time').value = $('time').max; }
     draw(); panel(); $('panel').scrollTop = 0;
   }
+
+  /* ---------- editing on the map ---------- */
+  const isHub = (k) => typeof k === 'string' && k.startsWith('hub:');
+  function exists(k) { return k === 'me' ? tree.size > 0 : isHub(k) ? tree.has(k.slice(4)) : model.byId.has(k); }
+  const short = (s) => s.length > 60 ? s.slice(0, 58) + '…' : s;
+  const children = (id) => model.list.filter((t) => t.parent === id);
+  const under = (id) => [id, ...children(id).flatMap((t) => under(t.id))];
+  function bar() {
+    const t = model.byId.get(pick), hub = isHub(pick), key = [pick, tree.size, hub].join();
+    if ($('bar').dataset.for === key) return; $('bar').dataset.for = key;
+    const b = (k, name, go) => `<button data-do="${k}"${go ? ' class="go"' : ''}>${name}</button>`;
+    $('bar').innerHTML = !tree.size ? b('branch', '+ Branch', 1) + b('thought', '+ Thought')
+      : b('edit', 'Edit', 1) + (t ? b('sub', '+ Sub-thought') : pick === 'me' || hub ? b('thought', '+ Thought') : '') + (pick === 'me' ? '' : b('del', 'Delete')) + b('branch', '+ Branch');
+    $('bar').setAttribute('aria-label', 'Edit ' + (t ? short(t.text) : hub ? pick.slice(4) : 'the map'));
+  }
+  $('bar').onclick = (e) => { const k = e.target.closest('button')?.dataset.do; if (k) ACT[k](); };
+
+  /** One small window for all questions. ok and other return a message to stay open, or nothing to close. */
+  let answer = {};
+  function ask(o) {
+    answer = o; const on = (id, v) => { $(id).hidden = v === undefined; };
+    $('ask-title').textContent = o.title; $('ask-note').textContent = o.note || ''; $('ask-warn').textContent = '';
+    on('ask-l1', o.text); on('ask-l2', o.name); on('ask-l3', o.branches); on('ask-other', o.otherName);
+    $('ask-text').value = o.text ?? ''; $('ask-name').value = o.name ?? ''; $('ask-name').maxLength = o.max || 24;
+    $('ask-l1').firstElementChild.textContent = 'Text'; $('ask-l2').firstElementChild.textContent = 'Name';
+    $('ask-branch').innerHTML = (o.branches || []).map(([v, n]) => `<option value="${esc(v)}">${esc(n)}</option>`).join(''); if (o.branches) $('ask-branch').value = o.branch;
+    $('ask-ok').textContent = o.okName || 'Save'; $('ask-other').textContent = o.otherName || '';
+    $('ask').showModal();
+    const field = o.text !== undefined ? $('ask-text') : o.name !== undefined ? $('ask-name') : $('ask-no');
+    field.focus(); field.select?.();
+  }
+  const reply = (fn) => { const w = fn({ text: $('ask-text').value.trim(), name: $('ask-name').value.replace(/\s+/g, ' ').trim(), branch: $('ask-branch').value }); if (w) $('ask-warn').textContent = w; else $('ask').close(); };
+  $('ask').firstElementChild.onsubmit = (e) => { e.preventDefault(); reply(answer.ok); };
+  $('ask-other').onclick = () => reply(answer.other); $('ask-no').onclick = () => $('ask').close();
+  $('ask-text').onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('ask-ok').click(); } };
+
+  const sameName = (n) => [...tree.keys()].find((x) => x.toLowerCase() === n.toLowerCase());
+  const branchList = () => [...tree.keys()].map((n) => [n, n]);
+  /** Removes thoughts. Sub-thoughts that stay move up to the nearest thought or branch that is left. */
+  function cut(ids) {
+    for (const t of store.thoughts) if (!ids.has(t.id) && ids.has(model.byId.get(t.id).parent)) {
+      let p = t.parent; while (p && ids.has(p)) p = model.byId.get(p).parent;
+      if (p) t.parent = p; else { delete t.parent; t.theme = model.byId.get(t.id).theme; }
+    }
+    store.thoughts = store.thoughts.filter((t) => !ids.has(t.id));
+    for (const id of ids) delete store.pos[id];
+    for (const t of store.thoughts) { t.links = t.links.filter((x) => !ids.has(x)); t.unlinks = t.unlinks.filter((x) => !ids.has(x)); }
+  }
+  function insert(text, more) {
+    const t = { id: uid(), text, at: local(new Date()), mood: null, links: [], unlinks: [], ...more };
+    if (!t.theme && !t.parent) branchFor(t);
+    store.thoughts.push(t); sel = pick = t.id; tab = 'next'; marked = null; upTo = Infinity; $('search').value = '';
+    commit(); reveal(t.id);
+  }
+  /** Automatic branches that were renamed keep collecting their thoughts under the new name. */
+  function branchFor(t) { const g = Engine.guessTheme(t.text); if (Object.hasOwn(store.alias, g)) t.theme = store.alias[g]; }
+  function setTheme(t, name) { t.theme = name; delete t.parent; }
+  function renameBranch(old, name) {
+    const joins = name !== old && tree.has(name), c = colour(old);
+    for (const t of model.themes.get(old) || []) if (!t.parent) raw(t.id).theme = name;
+    store.branches = [...new Set(store.branches.map((b) => b === old ? name : b).concat(name))];
+    for (const k in store.alias) if (store.alias[k] === old) store.alias[k] = name;
+    if (Engine.THEMES.includes(old)) store.alias[old] = name;
+    delete store.alias[name]; delete store.col[old];
+    if (!joins) { store.col[name] = c; for (const p of [store.pos, pos]) if (p['hub:' + old]) p['hub:' + name] = p['hub:' + old]; }
+    delete store.pos['hub:' + old]; pick = 'hub:' + name; marked = null;
+  }
+  function dropBranch(name) {
+    store.branches = store.branches.filter((b) => b !== name); delete store.pos['hub:' + name]; delete store.col[name];
+    for (const k in store.alias) if (store.alias[k] === name) delete store.alias[k];
+    pick = 'me'; marked = null;
+  }
+  function removeThought(id) {
+    const t = model.byId.get(id), all = under(id), n = all.length - 1, next = t.parent || 'hub:' + t.theme;
+    const go = (ids, text) => undoable(text, () => { cut(new Set(ids)); pick = next; if (model.byId.has(next)) sel = next; });
+    if (!n) return go([id], 'Thought deleted');
+    ask({
+      title: `Delete “${short(t.text)}”?`, note: `It has ${plural(n, 'sub-thought')} under it.`,
+      okName: `Delete with ${plural(n, 'sub-thought')}`, ok: () => { go(all, `${plural(n + 1, 'thought')} deleted`); },
+      otherName: 'Delete only this one', other: () => { go([id], 'Thought deleted. Its sub-thoughts were kept'); },
+    });
+  }
+  const ACT = {
+    edit() {
+      if (pick === 'me') return ask({ title: 'Edit the centre', name: store.me, max: 20, ok: ({ name }) => { if (!name) return 'Write a name first.'; store.me = name; commit(); } });
+      if (isHub(pick)) {
+        const old = pick.slice(4); let agreed = '';
+        return ask({ title: 'Rename branch', name: old, ok: ({ name }) => {
+          if (!name) return 'Write a name first.';
+          const twin = sameName(name); if (twin && twin !== old) { if (agreed !== twin) { agreed = twin; return `There is already a branch “${twin}”. Press Save again to join the two.`; } name = twin; }
+          if (name !== old) { renameBranch(old, name); commit(); reveal(pick); }
+        } });
+      }
+      const t = model.byId.get(pick); if (!t) return;
+      const up = t.parent && model.byId.get(t.parent), was = up ? '' : t.theme;
+      ask({ title: 'Edit thought', text: t.text, branches: [...(up ? [['', `Under “${short(up.text)}”`]] : []), ...branchList()], branch: was, ok: ({ text, branch }) => {
+        if (!text) return 'Write something first, or cancel and use Delete.';
+        const r = raw(t.id); if (text !== r.text || branch !== was) delete r.sample;
+        r.text = text;
+        // Changing words must not make the thought jump to another branch
+        if (branch !== was) setTheme(r, branch); else if (!up && !r.theme && Engine.guessTheme(text) !== t.theme) r.theme = t.theme;
+        commit(); reveal(t.id);
+      } });
+    },
+    sub() {
+      const t = model.byId.get(pick);
+      ask({ title: 'New sub-thought', note: `Under “${short(t.text)}”`, text: '', okName: 'Add', ok: ({ text }) => { if (!text) return 'Write something first.'; insert(text, { parent: t.id }); } });
+    },
+    thought() {
+      const own = isHub(pick) && tree.has(pick.slice(4));
+      ask({ title: 'New thought', text: '', branches: [['', 'Automatic'], ...branchList()], branch: own ? pick.slice(4) : '', okName: 'Add', ok: ({ text, branch }) => { if (!text) return 'Write something first.'; insert(text, branch ? { theme: branch } : {}); } });
+    },
+    branch() {
+      ask({ title: 'New branch', name: '', okName: 'Add', ok: ({ name }) => {
+        if (!name) return 'Write a name first.';
+        const twin = sameName(name); if (twin) return `There is already a branch “${twin}”.`;
+        // A colour of its own, as far as there are enough
+        const used = [...tree.keys()].map(colour), free = Object.values(COLOURS).slice(0, 8).map((c) => [used.filter((u) => u === c).length, c]).sort((a, b) => a[0] - b[0]);
+        if (!Object.hasOwn(COLOURS, name)) store.col[name] = free[0][1];
+        store.branches.push(name); delete store.alias[name]; pick = 'hub:' + name; marked = null; upTo = Infinity; $('search').value = '';
+        commit(); reveal(pick);
+      } });
+    },
+    del() {
+      if (!isHub(pick)) return model.byId.has(pick) ? removeThought(pick) : undefined;
+      const name = pick.slice(4), list = tree.get(name), n = plural(list.length, 'thought');
+      if (!list.length) return undoable('Branch deleted', () => dropBranch(name));
+      ask({
+        title: `Delete the branch “${name}”?`, note: `It holds ${n}.`,
+        okName: `Delete with ${n}`, ok: () => { undoable(`Branch and ${n} deleted`, () => { cut(new Set(list.map((t) => t.id))); dropBranch(name); }); },
+        ...(name === 'Other' ? {} : { otherName: 'Keep the thoughts, move them to Other', other: () => { undoable('Branch deleted. Its thoughts are under Other', () => { for (const t of list) if (!t.parent) setTheme(raw(t.id), 'Other'); dropBranch(name); }); } }),
+      });
+    },
+  };
+  addEventListener('keydown', (e) => {
+    if ($('ask').open || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+    const c = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+    if (c && (k === 'z' || k === 'y')) { e.preventDefault(); (k === 'y' || e.shiftKey ? $('redo') : $('undo')).click(); }
+    else if (e.target.closest?.('.node') && (k === 'delete' || k === 'f2')) { const key = e.target.closest('.node').dataset.k; if (key === 'ghost') return; e.preventDefault(); choose(key); ACT[k === 'f2' ? 'edit' : 'del'](); }
+  });
 
   /* ---------- adding ---------- */
   const kinds = (auto) => `<option value="">${auto}</option>` + Object.entries(KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
@@ -245,15 +424,15 @@
     now();
     const t = { id: uid(), text, at: $('at').value.slice(0, 16), mood: +$('mood').value || null, links: linkTo ? [linkTo] : [], unlinks: [] };
     if ($('kind').value) t.kind = $('kind').value;
-    if ($('theme').value.trim()) t.theme = $('theme').value.trim();
+    if ($('theme').value.trim()) t.theme = $('theme').value.trim(); else branchFor(t);
     store.thoughts.push(t);
     dated = false; setLink(null); $('add').reset(); $('text').placeholder = 'What is on your mind?'; now();
-    sel = t.id; tab = 'next'; marked = null; upTo = Infinity; $('search').value = '';
+    sel = pick = t.id; tab = 'next'; marked = null; upTo = Infinity; $('search').value = '';
     commit(); fit();
     if (matchMedia('(max-width:760px)').matches) { $('text').blur(); $('mapwrap').scrollIntoView(); }
   };
   $('text').onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('add').requestSubmit(); };
-  $('clearsample').onclick = () => undoable('Examples removed', () => { store.thoughts = store.thoughts.filter((t) => !t.sample); store.pos = {}; pos = {}; });
+  $('clearsample').onclick = () => undoable('Examples removed', () => { cut(new Set(store.thoughts.filter((t) => t.sample).map((t) => t.id))); store.pos = {}; pos = {}; });
 
   /* ---------- side panel ---------- */
   const link = (t) => `<button class="text" data-go="${esc(t.id)}">${esc(t.text)}</button>`;
@@ -271,6 +450,8 @@
         <h3>Steps to clarity: ${c.done} of ${c.steps.length} done</h3><ol class="steps">${c.steps.map((s) => `<li class="${s.by ? 'done' : s === c.next ? 'now' : ''}"><strong>${s.title}</strong><br>${s.by ? link(s.by) : `<span class="soft">${esc(s.prompt)}</span>`}${s === c.next ? `<br><button data-kind="${s.write}" data-text="${esc(s.prompt)}">Write this step</button>` : ''}</li>`).join('')}</ol>
         ${c.next ? '' : '<p>Every step is covered. This thought has a clear path.</p>'}`;
     }
+    const kids = children(sel), up = t.parent && model.byId.get(t.parent);
+    h += `<h3>Sub-thoughts</h3>${up ? `<p class="soft">This sits under ${link(up)}</p>` : ''}<div class="${kids.length ? 'sub' : ''}">${kids.map((k) => `<div class="row">${link(k)}</div>`).join('')}</div><div class="actions" style="margin-top:8px"><button data-sub>Add sub-thought</button></div>`;
     const near = model.near.get(sel), linked = new Set(near.map((n) => n.id));
     h += `<h3>Linked thoughts</h3>${near.map((n) => `<div class="row">${link(model.byId.get(n.id))}<button data-cut="${esc(n.id)}">Unlink</button></div>`).join('') || '<p class="soft">Nothing linked yet. Links appear when thoughts share key words.</p>'}
       <label class="soft" style="display:block;margin-top:10px">Link to another thought<select id="linkpick"><option value="">Choose a thought</option>${model.list.filter((x) => x.id !== sel && !linked.has(x.id)).reverse().map((x) => `<option value="${esc(x.id)}">${esc(x.text.slice(0, 70))}</option>`).join('')}</select></label>
@@ -311,17 +492,15 @@
 
   $('panel').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
-    if (d.go) select(d.go);
+    if (d.go) { select(d.go); reveal(d.go); }
+    else if (d.sub !== undefined) { pick = sel; draw(); ACT.sub(); }
     else if (d.kind) start(d.kind, d.text, sel);
     else if (d.show) { mark(Engine.patterns(model).insights[d.show].ids); if (matchMedia('(max-width:760px)').matches) $('mapwrap').scrollIntoView(); }
     else if (d.cut) undoable('Link removed', () => {
       const a = raw(sel), o = raw(d.cut);
       a.links = a.links.filter((x) => x !== o.id); o.links = o.links.filter((x) => x !== a.id); a.unlinks.push(o.id);
     });
-    else if (b.id === 'e-del') undoable('Thought deleted', () => {
-      const id = sel; store.thoughts = store.thoughts.filter((t) => t.id !== id); delete store.pos[id];
-      for (const t of store.thoughts) { t.links = t.links.filter((x) => x !== id); t.unlinks = t.unlinks.filter((x) => x !== id); }
-    });
+    else if (b.id === 'e-del') removeThought(sel);
     else if (b.id === 'export') exportFile();
     else if (b.id === 'import') $('file').click();
     else if (b.id === 'tidy') undoable('Map tidied', () => { store.pos = {}; pos = {}; fit(); });
@@ -333,7 +512,8 @@
     else if (id === 'e-at') { if (v) t.at = v.slice(0, 16); }
     else if (id === 'e-mood') t.mood = +v || null;
     else if (id === 'e-kind') { if (v) t.kind = v; else delete t.kind; }
-    else if (id === 'e-theme') { if (v.trim()) t.theme = v.trim(); else delete t.theme; }
+    else if (id === 'e-theme') { if (v.trim()) setTheme(t, sameName(v.trim()) || v.trim()); else { delete t.theme; delete t.parent; branchFor(t); } }
+    if (id !== 'linkpick') delete t.sample;
     // Let a click that caused this change land before the panel is rebuilt.
     setTimeout(() => { commit(); }, 150);
   });
@@ -349,16 +529,18 @@
   $('file').onchange = async () => {
     const f = $('file').files[0]; $('file').value = ''; if (!f) return;
     try {
-      const got = Engine.parseBackup(await f.text());
+      const text = await f.text(), got = Engine.parseBackup(text), more = Engine.parseExtras(JSON.parse(text));
       if (!got.length) return toast('That backup has no thoughts in it.');
       undoable(`${plural(got.length, 'thought')} imported`, () => {
         const all = new Map(store.thoughts.filter((t) => !t.sample).map((t) => [t.id, t])); for (const t of got) all.set(t.id, t);
         store.thoughts = [...all.values()];
+        store.branches = [...new Set([...store.branches, ...more.branches])]; Object.assign(store.alias, more.alias); Object.assign(store.col, more.col);
+        if (store.me === 'Me') store.me = more.me;
       }); fit();
     } catch (err) { toast(err.message); }
   };
   // Another open tab changed the map: follow it instead of overwriting it.
-  addEventListener('storage', (e) => { if (e.key === KEY && e.newValue) { load(); refresh(); } });
+  addEventListener('storage', (e) => { if (e.key === KEY && e.newValue) { load(); saved = JSON.stringify(store); past = []; future = []; steps(); refresh(); } });
 
-  load(); refresh(); fit();
+  load(); saved = JSON.stringify(store); steps(); refresh(); fit();
 }

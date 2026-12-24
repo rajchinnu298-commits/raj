@@ -5,11 +5,14 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.View;
+import android.view.WindowInsets;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -55,7 +58,20 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
-        setContentView(web);
+        // Recent Android draws apps behind the status bar, buttons and keyboard: keep the page clear of them.
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(getResources().getColor(R.color.band, getTheme()));
+        frame.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            @SuppressWarnings("deprecation")
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
+                v.setPadding(in.getSystemWindowInsetLeft(), in.getSystemWindowInsetTop(),
+                        in.getSystemWindowInsetRight(), in.getSystemWindowInsetBottom());
+                return in.consumeSystemWindowInsets();
+            }
+        });
+        frame.addView(web);
+        setContentView(frame);
         web.loadUrl(HOME);
     }
 
