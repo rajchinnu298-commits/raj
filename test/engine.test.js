@@ -75,3 +75,10 @@ test('backup import rejects junk and drops bad rows', () => {
   const good = T('hello');
   assert.deepEqual(E.parseBackup(JSON.stringify({ thoughts: [good, { id: 1 }, { ...good, at: 'x' }] })), [good]);
 });
+
+test('words like "decided" are not treated as the subject', () => {
+  const a = T('I decided to call my sister'), b = T('I decided to save money');
+  const m = E.analyse([a, b]);
+  assert.equal(m.links.length, 0);
+  assert.equal(E.predict(m, a.id).topic, 'sister');
+});

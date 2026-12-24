@@ -37,7 +37,10 @@
   const STOP = new Set(('a an the and or but if so of to in on at by for from with about into over after before then than that this these those it its i me my mine we our you your he she they them his her their ' +
     'is am are was were be been being do does did have has had will would could should can may might must not no yes just very really too also more most much many some any all ' +
     'what when where who why how which there here now again still get got go going gone make made keep need want think thought thing things feel like know ive im dont cant ' +
-    'one two day today tomorrow yesterday week month year time every each because as up out off even only maybe something anything someone doesnt didnt isnt wont ill id thats enough already let lets both way new first next last back take taking took').split(' '));
+    'one two day today tomorrow yesterday week month year time every each because as up out off even only maybe something anything someone doesnt didnt isnt wont ill id thats enough already let lets both way new first next last back take taking took ' +
+    // Words that say what kind of thought it is, not what it is about.
+    'worry worried worries worrying afraid scared anxious nervous stressed overwhelmed stuck frustrated decide decided decision choose chose chosen realise realised realize realized learned learnt notice noticed ' +
+    'remember felt feels hope idea goal keeps better bad badly good well late early long much whether instead ask asked start started stop finish finished went really actually').split(' '));
 
   const words = (t) => (String(t).toLowerCase().replace(/['’]/g, '').match(/[\p{L}\p{M}\p{N}]+/gu) || []);
 
@@ -177,7 +180,8 @@
 
   const topicOf = (list, t) => {
     const own = new Set(words(t.text).filter(isKey).map(stem));
-    const hit = topWords(list).find((w) => own.has(stem(w.word)));
+    const mine = topWords(list).filter((w) => own.has(stem(w.word)));
+    const hit = mine.find((w) => THEME_INDEX.has(stem(w.word))) || mine[0]; // known subjects read best
     return hit ? hit.word : t.theme === 'Other' ? 'this' : t.theme.toLowerCase();
   };
 
