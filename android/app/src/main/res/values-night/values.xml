@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ground">#11121b</color>
+    <color name="band">#1d33a8</color>
+    <!-- A dark parent theme is what tells the WebView to report a dark colour scheme. -->
+    <style name="App" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+        <item name="android:colorPrimaryDark">@color/band</item>
+        <item name="android:colorAccent">#8fa0ff</item>
+        <item name="android:navigationBarColor">#000000</item>
+    </style>
+</resources>

@@ -1,0 +1,19 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'app.thoughtmap'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'app.thoughtmap'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    // The web app is the single source of truth; it is bundled as is.
+    sourceSets { main { assets.srcDirs = ['../../web'] } }
+}
