@@ -178,6 +178,7 @@
     reflection: (x) => `I realised something about ${x}`,
   };
 
+  const quoted = (x) => (x === 'this' ? x : `“${x}”`);
   const topicOf = (list, t) => {
     const own = new Set(words(t.text).filter(isKey).map(stem));
     const mine = topWords(list).filter((w) => own.has(stem(w.word)));
@@ -198,7 +199,7 @@
     const next = Object.keys(KINDS).map((kind) => ({
       kind, seen: counts[kind] || 0,
       p: ((counts[kind] || 0) + PRIOR_WEIGHT * (PRIOR[t.kind][kind] || 0)) / (n + PRIOR_WEIGHT),
-      text: NEXT_TEXT[kind](topic),
+      text: NEXT_TEXT[kind](quoted(topic)),
     })).filter((x) => x.p > 0).sort((a, b) => b.p - a.p).slice(0, 3);
 
     const seq = model.themes.get(t.theme), gaps = [];
@@ -236,7 +237,7 @@
       // one thought can complete one step only
       const by = th.find((x) => !used.has(x.id) && s.kinds.includes(x.kind));
       if (by) used.add(by.id);
-      return { id: s.id, title: s.title, write: s.write, prompt: s.ask(topic), by: by || null };
+      return { id: s.id, title: s.title, write: s.write, prompt: s.ask(quoted(topic)), by: by || null };
     });
     const done = steps.filter((s) => s.by).length;
     return { steps, done, next: steps.find((s) => !s.by) || null, topic, size: th.length };
