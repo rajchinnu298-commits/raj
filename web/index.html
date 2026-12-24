@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thought map</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <form id="add">
+    <h1>Thought map</h1>
+    <label class="sr" for="text">What is on your mind?</label>
+    <textarea id="text" rows="2" maxlength="500" required placeholder="What is on your mind?"></textarea>
+    <div class="fields">
+      <label>Date of entry<input type="datetime-local" id="at" required></label>
+      <label>Kind<select id="kind"></select></label>
+      <label>Theme<input id="theme" list="themes" maxlength="24" placeholder="Automatic"></label>
+      <label>Mood<select id="mood"></select></label>
+      <button class="primary">Add thought</button>
+    </div>
+    <p id="linkto" hidden><span></span> <button type="button" id="unlinkto">Don’t link</button></p>
+  </form>
+</header>
+<p id="banner" hidden>These are example thoughts, so you can see how the map works. <button id="clearsample">Remove examples</button></p>
+<main>
+  <section id="mapwrap" aria-label="Mind map">
+    <div id="map"><div id="world"><svg id="edges" aria-hidden="true"></svg><div id="nodes"></div></div></div>
+    <p id="empty" hidden>Your map is empty. Write your first thought above and it will appear here.</p>
+    <div class="tools">
+      <input id="search" type="search" placeholder="Search" aria-label="Search thoughts">
+      <button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button><button id="fit">Fit</button>
+    </div>
+    <label class="time"><span id="timelabel"></span><input type="range" id="time" min="1" value="1" max="1"></label>
+  </section>
+  <aside>
+    <nav role="tablist" aria-label="Details">
+      <button role="tab" id="t-next" aria-controls="panel">Next steps</button>
+      <button role="tab" id="t-patterns" aria-controls="panel">Patterns</button>
+      <button role="tab" id="t-journal" aria-controls="panel">Journal</button>
+    </nav>
+    <div id="panel" role="tabpanel" tabindex="-1"></div>
+  </aside>
+</main>
+<datalist id="themes"></datalist>
+<input type="file" id="file" accept=".json,application/json" hidden>
+<div id="toast" role="status" hidden><span></span><button>Undo</button></div>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
